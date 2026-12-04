@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   ArrowDownToLine, ArrowRight, ChartScatter, ChevronRight, CircleHelp, FileSpreadsheet,
-  FolderOpen, GitFork, Leaf, ListTree, NotebookPen, Rows3, Table2,
+  FolderOpen, GitFork, Leaf, ListTree, Network, NotebookPen, Rows3, Table2,
 } from "lucide-react";
 import { cellNumber, parameterColumns, surveyMatrix } from "../engine/parameters.ts";
 import type { ParametersReport } from "../engine/parameters.ts";
@@ -11,10 +11,12 @@ import type { SurveyImportOptions } from "../engine/survey-import.ts";
 import type { IndividualEdit } from "../engine/survey-records.ts";
 import type { DecoranaOptions, DecoranaResult } from "../engine/decorana.ts";
 import type { TwinspanOptions, TwinspanResult } from "../engine/twinspan.ts";
+import type { ClusterOptions, ClusterResult } from "../engine/clustering.ts";
 import { DecoranaPanel, TwinspanPanel } from "./Methods.tsx";
 import { SurveyEditor, SurveyImportForm } from "./SurveyEditor.tsx";
+import { ClusteringPanel } from "./ClusteringPanel.tsx";
 
-type Section = "data" | "survey" | "parameters" | "decorana" | "twinspan";
+type Section = "data" | "survey" | "parameters" | "clustering" | "decorana" | "twinspan";
 type Api = {
   open: (params?: undefined) => Promise<OpenResult>;
   importSurvey: (params: SurveyImportOptions) => Promise<LoadedFile>;
@@ -23,6 +25,7 @@ type Api = {
   parameters: (params?: undefined) => Promise<ParametersReport>;
   decorana: (params: DecoranaOptions) => Promise<DecoranaResult>;
   twinspan: (params: TwinspanOptions) => Promise<TwinspanResult>;
+  clusters: (params: ClusterOptions) => Promise<ClusterResult>;
   exportData: (params: { kind: ExportKind }) => Promise<string | null>;
 };
 
@@ -30,6 +33,7 @@ const sections = [
   { id: "data", name: "Dados", icon: Table2 },
   { id: "survey", name: "Caderno", icon: NotebookPen },
   { id: "parameters", name: "Parâmetros", icon: ListTree },
+  { id: "clustering", name: "Agrupamento", icon: Network },
   { id: "decorana", name: "DECORANA", icon: ChartScatter },
   { id: "twinspan", name: "TWINSPAN", icon: GitFork },
 ] as const;
@@ -41,6 +45,7 @@ export function App({ api }: { api: Api }) {
   const [report, setReport] = useState<ParametersReport | null>(null);
   const [dca, setDca] = useState<DecoranaResult | null>(null);
   const [twins, setTwins] = useState<TwinspanResult | null>(null);
+  const [clusters, setClusters] = useState<ClusterResult | null>(null);
   const [section, setSection] = useState<Section>("data");
   const [status, setStatus] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,6 +72,7 @@ export function App({ api }: { api: Api }) {
     setReport(null);
     setDca(null);
     setTwins(null);
+    setClusters(null);
   }
 
   function open() {
@@ -189,6 +195,8 @@ export function App({ api }: { api: Api }) {
               <button className="button outlined" disabled={busy} onClick={dataset?.kind === "survey" ? calculate : open}>{dataset?.kind === "survey" ? "Calcular parâmetros" : "Abrir arquivo"}</button>
             </div>}
           </>}
+          {section === "clustering" && <ClusteringPanel key={file?.name} available={Boolean(matrix)} busy={busy} result={clusters}
+            onRun={(options) => void run(async () => { setClusters(await api.clusters(options)); })} onExport={save} />}
           {section === "decorana" && <DecoranaPanel key={file?.name} enabled={Boolean(matrix) && !busy} result={dca} onRun={(options) => void run(async () => { setDca(await api.decorana(options)); })} onExport={() => save("decorana")} />}
           {section === "twinspan" && <TwinspanPanel key={file?.name} enabled={Boolean(matrix) && !busy} result={twins} onRun={(options) => void run(async () => { setTwins(await api.twinspan(options)); })} onExport={() => save("twinspan")} />}
           </>}

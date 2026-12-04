@@ -1,6 +1,7 @@
 import type { Matrix } from "./types.ts";
 
 export interface DecoranaOptions {
+  analysis?: "dca" | "ca";
   segments: number;
   rescaling: number;
   downweightRare: boolean;
@@ -14,12 +15,17 @@ export interface DecoranaAxis {
 }
 
 export interface DecoranaResult {
+  analysis: "dca" | "ca";
   axes: DecoranaAxis[];
   samples: string[];
   species: string[];
 }
 
-export const decoranaDefaults: DecoranaOptions = { segments: 26, rescaling: 4, downweightRare: false };
+export const decoranaDefaults: DecoranaOptions = { analysis: "dca", segments: 26, rescaling: 4, downweightRare: false };
+
+export function decoranaAxisLabel(result: DecoranaResult, index: number): string {
+  return `${result.analysis === "ca" ? "AC" : "DCA"} ${index + 1}`;
+}
 
 const sum = (vector: number[]) => vector.reduce((total, value) => total + value, 0);
 const dot = (left: number[], right: number[], weights: number[]) => sum(left.map((value, index) => value * right[index] * weights[index]));
@@ -123,17 +129,35 @@ function scaleAxis(initial: number[], rowScores: (scores: number[]) => number[],
 
 // Reciprocal averaging followed by detrending over previous axes and segment rescaling.
 export function calculateDecorana(matrix: Matrix, options: DecoranaOptions = decoranaDefaults): DecoranaResult {
-  const { segments, rescaling, downweightRare } = options;
-  if (!Number.isInteger(segments) || segments < 10 || segments > 46) throw new Error("Use de 10 a 46 segmentos.");
-  if (!Number.isInteger(rescaling) || rescaling < 0 || rescaling > 10) throw new Error("Use de 0 a 10 ciclos de reescalonamento.");
-  if (matrix.values.length < 2 || matrix.values.some((row) => row.some((value) => value < 0))) {
+  const { analysis = "dca", segments, rescaling, downweightRare } = options;
+  if (analysis !== "dca" && analysis !== "ca") throw new Error("Selecione um tipo de análise válido.");
+  if (analysis === "dca") {
+    if (!Number.isInteger(segments) || segments < 10 || segments > 46) throw new Error("Use de 10 a 46 segmentos.");
+    if (!Number.isInteger(rescaling) || rescaling < 0 || rescaling > 10) throw new Error("Use de 0 a 10 ciclos de reescalonamento.");
+  }
+  if (matrix.values.length < 2 || matrix.values.some((row) => row.some((value) => !Number.isFinite(value) || value < 0))) {
     throw new Error("DECORANA requer pelo menos duas amostras e abundâncias não negativas.");
   }
-  const frequencies = matrix.species.map((_, index) => matrix.values.filter((row) => row[index] > 0).length);
-  const present = frequencies.flatMap((frequency, index) => frequency ? [index] : []);
+  const maxima = matrix.species.map((_, column) => matrix.values.reduce((maximum, row) => Math.max(maximum, row[column]), 0));
+  const present = maxima.flatMap((maximum, index) => maximum > 0 ? [index] : []);
   if (present.length < 2) throw new Error("A matriz precisa conter pelo menos duas espécies observadas.");
-  const threshold = range(frequencies).max / 5;
-  const rows = matrix.values.map((row) => present.map((column) => row[column] * (downweightRare ? Math.min(1, frequencies[column] / threshold) : 1)));
+  const weights = present.map(() => 1);
+  if (downweightRare) {
+    // Effective frequency equals ordinary frequency when all positive abundances are equal.
+    const frequencies = present.map((column) => {
+      let total = 0;
+      let squares = 0;
+      for (const row of matrix.values) {
+        const relative = row[column] / maxima[column];
+        total += relative;
+        squares += relative ** 2;
+      }
+      return total ** 2 / squares;
+    });
+    const threshold = range(frequencies).max / 5;
+    frequencies.forEach((frequency, index) => { weights[index] = Math.min(1, frequency / threshold); });
+  }
+  const rows = matrix.values.map((row) => present.map((column, index) => row[column] * weights[index]));
   const rowTotals = rows.map(sum);
   if (rowTotals.some((value) => value <= 0)) throw new Error("Remova as amostras sem ocorrências antes de executar DECORANA.");
   const colTotals = present.map((_, column) => sum(rows.map((row) => row[column])));
@@ -147,16 +171,39 @@ export function calculateDecorana(matrix: Matrix, options: DecoranaOptions = dec
     return norm ? centered.map((score) => score / norm) : centered;
   };
   const previous: number[][] = [];
+  const orthogonalize = (scores: number[]) => {
+    for (const axis of previous) {
+      const projection = dot(scores, axis, colTotals);
+      scores = scores.map((score, column) => score - projection * axis[column]);
+    }
+    return scores;
+  };
+  const correspondenceSeed = (seed: number[]) => {
+    const initial = normalize(orthogonalize(seed));
+    if (dot(initial, orthogonalize(colScores(rowScores(initial))), colTotals) > 1e-12) return initial;
+    // A symmetric matrix can make the ordinary seed orthogonal to all remaining axes.
+    for (const [index, row] of rows.entries()) {
+      const mean = rowTotals[index] / total;
+      const centered = row.map((value, column) => value / colTotals[column] - mean);
+      const remaining = orthogonalize(centered);
+      if (dot(remaining, remaining, colTotals) > 1e-24) return normalize(remaining);
+    }
+    return zeros(seed.length);
+  };
   const axes: DecoranaAxis[] = [];
   for (let axis = 0; axis < Math.min(4, rows.length - 1, present.length - 1); axis++) {
-    let speciesScores = normalize(present.map((_, column) => column === 0 ? 1.1 : column + 1));
+    const seed = present.map((_, column) => column === 0 ? 1.1 : column + 1);
+    let speciesScores = analysis === "ca" ? correspondenceSeed(seed) : normalize(seed);
+    const detrendingOrder = axis === 3 ? [0, 1, 2, 1, 0] : axis === 2 ? [0, 1, 0] : axis === 1 ? [0] : [];
     let eigenvalue = 0;
     let converged = false;
     for (let iteration = 0; iteration < 1200; iteration++) {
       let siteScores = rowScores(speciesScores);
-      const detrendingOrder = axis === 3 ? [0, 1, 2, 1, 0] : axis === 2 ? [0, 1, 0] : axis === 1 ? [0] : [];
-      for (const index of detrendingOrder) siteScores = detrend(siteScores, rowTotals, previous[index], segments + 4);
-      const next = colScores(siteScores);
+      if (analysis === "dca") {
+        for (const index of detrendingOrder) siteScores = detrend(siteScores, rowTotals, previous[index], segments + 4);
+      }
+      let next = colScores(siteScores);
+      if (analysis === "ca") next = orthogonalize(next);
       eigenvalue = dot(speciesScores, next, colTotals);
       const normalized = normalize(next);
       const delta = normalized.map((value, index) => value - speciesScores[index]);
@@ -167,9 +214,9 @@ export function calculateDecorana(matrix: Matrix, options: DecoranaOptions = dec
     if (!converged) throw new Error(`O eixo ${axis + 1} não convergiu. Verifique a matriz.`);
     const { min, max } = range(speciesScores);
     if (-min > max) speciesScores = speciesScores.map((score) => -score);
-    const scaled = scaleAxis(speciesScores, rowScores, rows, rowTotals, rescaling, eigenvalue);
+    const scaled = scaleAxis(speciesScores, rowScores, rows, rowTotals, analysis === "ca" ? 0 : rescaling, eigenvalue);
     if (range(scaled.sampleScores).span < 1e-9) break;
-    previous.push(bands(scaled.sampleScores, segments, 2));
+    previous.push(analysis === "ca" ? speciesScores : bands(scaled.sampleScores, segments, 2));
     const expanded: (number | null)[] = matrix.species.map(() => null);
     present.forEach((column, index) => { expanded[column] = scaled.speciesScores[index]; });
     axes.push({
@@ -178,5 +225,5 @@ export function calculateDecorana(matrix: Matrix, options: DecoranaOptions = dec
     });
   }
   if (!axes.length) throw new Error("A matriz não oferece variação suficiente para a ordenação.");
-  return { axes, samples: matrix.samples, species: matrix.species };
+  return { analysis, axes, samples: matrix.samples, species: matrix.species };
 }

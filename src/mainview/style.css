@@ -85,7 +85,7 @@ tbody tr:hover { background: #eaf3ec; }
 .method-form { padding: 16px; display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .method-form label, .select-label { display: flex; gap: 5px; color: var(--muted); font-size: 12px; }
 .method-form label { flex-direction: column; }
-.method-form input:not([type="checkbox"]), .select-label select { min-height: 36px; border: 1px solid #b9cdc0; border-radius: 5px; background: #fff; padding: 6px 9px; color: var(--ink); font: inherit; }
+.method-form input:not([type="checkbox"]), .method-form select, .select-label select { min-height: 36px; border: 1px solid #b9cdc0; border-radius: 5px; background: #fff; padding: 6px 9px; color: var(--ink); font: inherit; }
 .method-form input[type="number"] { width: 92px; }
 .method-form input[type="text"] { width: 140px; }
 .method-form label.checkbox, .select-label { flex-direction: row; align-items: center; min-height: 38px; }
@@ -112,6 +112,23 @@ tbody tr:hover { background: #eaf3ec; }
 .record-form { border-bottom: 1px solid var(--line); background: #f7f9f5; }
 .record-form h2 { font-size: 16px; }
 .record-edit { display: inline-flex; align-items: center; gap: 5px; }
+.cluster-heading { flex-wrap: wrap; }
+.cluster-caption { margin: 0; }
+.cluster-figure { margin: 0; padding: 16px 18px 12px; }
+.cluster-scroll { overflow: auto; max-height: 440px; }
+.cluster-chart { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(95px, 27%); min-width: 290px; padding-inline-start: 26px; }
+.cluster-branches, .cluster-scale > div { position: relative; }
+.cluster-branches i { position: absolute; display: block; }
+.cluster-gridline { inset-block: 0; border-left: 1px solid var(--line); }
+.cluster-horizontal { border-top: 1px solid var(--green); }
+.cluster-vertical { border-left: 1px solid var(--green); }
+.cluster-leaves > div { height: 26px; padding-inline: 8px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cluster-scale { position: sticky; bottom: 0; height: 22px; background: #fff; }
+.cluster-scale > div { border-top: 1px solid var(--line); }
+.cluster-scale span { position: absolute; transform: translateX(-50%); line-height: 21px; }
+.cluster-scale, .cluster-figure figcaption { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cluster-figure figcaption { margin: 6px 0 0 26px; }
+.coefficient-pages { padding: 6px 14px; display: flex; flex-wrap: wrap; gap: 14px; border-bottom: 1px solid var(--line); }
 
 @media (max-width: 730px) {
   .shell { grid-template-columns: 60px minmax(0, 1fr); }
