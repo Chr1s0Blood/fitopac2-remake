@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { encodeLegacy, parseLegacy, writeMatrix, writeSurvey } from "../src/engine/formats.ts";
 import { calculateParameters, reportCsv, surveyMatrix } from "../src/engine/parameters.ts";
-import { calculateDecorana } from "../src/engine/decorana.ts";
+import { calculateDecorana, decoranaDefaults } from "../src/engine/decorana.ts";
+import { decoranaCsv } from "../src/engine/csv.ts";
 import { calculateTwinspan, twinspanDefaults } from "../src/engine/twinspan.ts";
 import { importDadSurvey, importXlsSurvey, readXls } from "../src/engine/survey-import.ts";
 import { editIndividual } from "../src/engine/survey-records.ts";
@@ -66,6 +67,16 @@ test("requires usable inputs for numerical ordination and classification", () =>
   assert.throws(() => calculateTwinspan({ ...matrix, values: [[-1, 3], [2, 1]] }), /não negativas/);
 });
 
+test("finds a correspondence axis when the ordinary starting scores have no variation", () => {
+  const result = calculateDecorana({
+    kind: "matrix", metadata: { title: "", author: "", date: "" }, speciesLabel: "", sampleLabel: "",
+    species: ["E1", "E2", "E3"], samples: ["A1", "A2"], values: [[10, 0, 9], [0, 19, 0]],
+  }, { ...decoranaDefaults, analysis: "ca" });
+  assert.equal(result.axes.length, 1);
+  approximately(result.axes[0].eigenvalue, 1);
+  assert.match(decoranaCsv(result), /"AC 1"/);
+});
+
 test("imports DAD/NMS with nonsequential taxon codes and preserves separate stems when editing and exporting FPD", () => {
   const names = encodeLegacy("8 Lauraceae\r\n3 Rubiaceae\r\n999\r\n52 3 Espécie A\r\n12 8 Espécie B");
   const data = encodeLegacy("A1\r\nI1 12 + 2*15,5 4 52\r\nI2 27 5 12\r\nA2\r\nI3 34 6 52");
@@ -109,6 +120,8 @@ test("the supplied FPD yields the same 6 × 34 abundance values as the supplied 
   assert.deepEqual(calculateTwinspan(matrix).sampleOrder, ["A1", "A4", "A2", "A3", "A5", "A6"]);
   const coordinates = calculateDecorana(matrix).axes.map(({ eigenvalue }) => Number(eigenvalue.toFixed(5)));
   assert.deepEqual(coordinates, [0.51809, 0.24412, 0.04241, 0.00169]);
+  const correspondence = calculateDecorana(matrix, { ...decoranaDefaults, analysis: "ca" });
+  assert.deepEqual(correspondence.axes.map(({ eigenvalue }) => Number(eigenvalue.toFixed(5))), [0.51809, 0.45094, 0.38226, 0.29379]);
 });
 
 test("imports the supplied XLS with the original plots, taxonomy, heights, stems and abundance", { skip: !samples }, async () => {

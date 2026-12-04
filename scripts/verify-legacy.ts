@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { calculateDecorana } from "../src/engine/decorana.ts";
+import { calculateDecorana, decoranaDefaults, type DecoranaResult } from "../src/engine/decorana.ts";
 import { decodeLegacy, encodeLegacy, parseLegacy, writeSurvey } from "../src/engine/formats.ts";
 import { surveyMatrix } from "../src/engine/parameters.ts";
 import { importXlsSurvey, readXls } from "../src/engine/survey-import.ts";
@@ -62,8 +62,8 @@ function cornell(data: Matrix): Uint8Array {
   return encodeLegacy(`${rows.join("\r\n")}\r\n`);
 }
 
-async function runLegacy(executable: string, output: string): Promise<string> {
-  const answers = ["", "", "MATRIX.DTA", output, ...Array<string>(45).fill("")].join("\r\n");
+async function runLegacy(executable: string, output: string, options: string[] = []): Promise<string> {
+  const answers = ["", "", "MATRIX.DTA", output, ...options, ...Array<string>(45).fill("")].join("\r\n");
   await new Promise<void>((fulfill, reject) => {
     const child = spawn(join(original, executable), [], { cwd: work, windowsHide: true });
     const errors: Buffer[] = [];
@@ -84,20 +84,49 @@ async function runLegacy(executable: string, output: string): Promise<string> {
 
 const input = cornell(matrix);
 await writeFile(join(work, "MATRIX.DTA"), input);
-const [decText, twinText] = await Promise.all([runLegacy("DECORANA.EXE", "DECTRY.OUT"), runLegacy("TWINSPAN.EXE", "TWITRY.OUT")]);
-const axes = calculateDecorana(matrix).axes;
-const eigenvalues = [...decText.matchAll(/EIGENVALUE\s+([\d.]+)/g)].map((match) => Number(match[1]));
-assert.deepEqual(axes.map(({ eigenvalue }) => Number(eigenvalue.toFixed(5))), eigenvalues);
-const rawScores = [...decText.split("SAMPLE SCORES - WHICH ARE WEIGHTED MEAN SPECIES SCORES")[1].matchAll(/^\s*\d+\s+[A-Za-z]\d+\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+\|/gm)].map((match) => match.slice(1).map(Number));
-const scoreRows = matrix.samples.map((_, index) => axes.map((axis) => Math.trunc(axis.sampleScores[index] * 100) || 0));
-assert.deepEqual(scoreRows, rawScores);
-const rawSpeciesScores = [...decText.split(" SPECIES SCORES")[1].split(" SAMPLE SCORES")[0]
-  .matchAll(/^\s*\d+\s+\S+\s+\S+\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+\|/gm)].map((match) => match.slice(1).map(Number));
-const speciesScoreRows = matrix.species.map((_, index) => axes.map((axis) => Math.trunc((axis.speciesScores[index] ?? NaN) * 100) || 0));
-assert.equal(rawSpeciesScores.length, speciesScoreRows.length);
-const speciesCoordinateDeltas = speciesScoreRows.flatMap((row, index) => row.map((value, axis) => Math.abs(value - rawSpeciesScores[index][axis])));
-const maxSpeciesCoordinateDelta = Math.max(...speciesCoordinateDeltas);
-assert.ok(maxSpeciesCoordinateDelta <= 1);
+const [decText, caText, rareText, twinText] = await Promise.all([
+  runLegacy("DECORANA.EXE", "DECTRY.OUT"),
+  runLegacy("DECORANA.EXE", "CATRY.OUT", ["0", "1"]),
+  runLegacy("DECORANA.EXE", "CARARE.OUT", ["0", "1", "0", "1"]),
+  runLegacy("TWINSPAN.EXE", "TWITRY.OUT"),
+]);
+
+function compareOrdination(result: DecoranaResult, output: string, sampleTolerance: number, speciesTolerance: number) {
+  const { axes, samples, species } = result;
+  const eigenvalues = [...output.matchAll(/EIGENVALUE\s+([\d.]+)/g)].map((match) => Number(match[1]));
+  assert.deepEqual(axes.map(({ eigenvalue }) => Number(eigenvalue.toFixed(5))), eigenvalues);
+
+  const [beforeSamples, sampleTable] = output.split(" SAMPLE SCORES - WHICH ARE WEIGHTED MEAN SPECIES SCORES");
+  const [, speciesTable] = beforeSamples.split(" SPECIES SCORES");
+  const rawSamples = [...sampleTable.matchAll(/^\s*\d+\s+[A-Za-z]\d+\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+\|/gm)]
+    .map((match) => match.slice(1).map(Number));
+  const rawSpecies = [...speciesTable.matchAll(/^\s*\d+\s+\S+\s+\S+\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+\|/gm)]
+    .map((match) => match.slice(1).map(Number));
+  const scoreRows = samples.map((_, index) => axes.map((axis) => Math.trunc(axis.sampleScores[index] * 100) || 0));
+  assert.equal(rawSamples.length, samples.length);
+  assert.equal(rawSpecies.length, species.length);
+  const sampleDeltas = scoreRows.flatMap((row, index) => row.map((value, column) => Math.abs(value - rawSamples[index][column])));
+  const speciesDeltas = species.flatMap((_, index) => axes.map((axis, column) => {
+    const score = axis.speciesScores[index];
+    assert.ok(score !== null && Number.isFinite(score));
+    return Math.abs(Math.trunc(score * 100) - rawSpecies[index][column]);
+  }));
+  const maxSampleCoordinateDelta = Math.max(...sampleDeltas);
+  const maxSpeciesCoordinateDelta = Math.max(...speciesDeltas);
+  assert.ok(maxSampleCoordinateDelta <= sampleTolerance);
+  assert.ok(maxSpeciesCoordinateDelta <= speciesTolerance);
+  return {
+    eigenvalues, sampleScores: scoreRows, sampleCoordinatesDifferent: sampleDeltas.filter(Boolean).length,
+    maxSampleCoordinateDelta, speciesCoordinates: speciesDeltas.length,
+    speciesCoordinatesDifferent: speciesDeltas.filter(Boolean).length, maxSpeciesCoordinateDelta,
+  };
+}
+
+const decorana = compareOrdination(calculateDecorana(matrix), decText, 0, 1);
+const correspondence = compareOrdination(calculateDecorana(matrix, { ...decoranaDefaults, analysis: "ca" }), caText, 0, 0);
+const correspondenceDownweighted = compareOrdination(calculateDecorana(matrix, {
+  ...decoranaDefaults, analysis: "ca", downweightRare: true,
+}), rareText, 1, 1);
 
 const twins = calculateTwinspan(matrix);
 const orderedSamples = twinText.split("ORDER OF SAMPLES")[1].trimStart().split(/\r?\n\s*\r?\n/)[0];
@@ -130,7 +159,9 @@ console.log(JSON.stringify({
   work, inputSha256: createHash("sha256").update(input).digest("hex"),
   abundance: { samples: matrix.samples.length, species: matrix.species.length, matches: true },
   xls: { sheet: workbook.SheetNames[0], individuals: imported.individuals.length, families: imported.families.length, maxDiameterDelta, fpdRoundTrip: true },
-  decorana: { eigenvalues, sampleScores: scoreRows, speciesCoordinates: speciesCoordinateDeltas.length, speciesCoordinatesDifferent: speciesCoordinateDeltas.filter(Boolean).length, maxSpeciesCoordinateDelta },
+  decorana,
+  correspondence,
+  correspondenceDownweighted,
   twinspan: { sampleOrder: originalOrder, groups: twins.groups, eigenvalues: twinEigenvalues, indicatorsMatched: legacyIndicators.flat().length, speciesClassesMatched: originalSpeciesClasses.size, speciesOrder: originalSpeciesOrder },
   phytosociologicalReportCompared: false,
 }, null, 2));

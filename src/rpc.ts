@@ -5,6 +5,7 @@ import type { DecoranaOptions, DecoranaResult } from "./engine/decorana.ts";
 import type { TwinspanOptions, TwinspanResult } from "./engine/twinspan.ts";
 import type { SurveyImportOptions } from "./engine/survey-import.ts";
 import type { IndividualEdit } from "./engine/survey-records.ts";
+import type { ClusterOptions, ClusterResult } from "./engine/clustering.ts";
 
 export interface LoadedFile {
   name: string;
@@ -19,7 +20,7 @@ export type SurveyImportSource =
 
 export type OpenResult = { file: LoadedFile } | { source: SurveyImportSource } | null;
 
-export type ExportKind = "matrix" | "survey" | "parameters" | "original" | "decorana" | "twinspan";
+export type ExportKind = "matrix" | "survey" | "parameters" | "original" | "decorana" | "twinspan" | "coefficients" | "clusters";
 
 export type AppRPC = {
   bun: RPCSchema<{
@@ -31,6 +32,7 @@ export type AppRPC = {
       parameters: { params: undefined; response: ParametersReport };
       decorana: { params: DecoranaOptions; response: DecoranaResult };
       twinspan: { params: TwinspanOptions; response: TwinspanResult };
+      clusters: { params: ClusterOptions; response: ClusterResult };
       exportData: { params: { kind: ExportKind }; response: string | null };
     };
     messages: {};

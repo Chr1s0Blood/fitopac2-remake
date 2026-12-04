@@ -9,11 +9,12 @@ import { editIndividual } from "../engine/survey-records.ts";
 import { calculateParameters, reportCsv, surveyMatrix } from "../engine/parameters.ts";
 import { calculateDecorana, type DecoranaResult } from "../engine/decorana.ts";
 import { calculateTwinspan, type TwinspanResult } from "../engine/twinspan.ts";
-import { decoranaCsv, twinspanCsv } from "../engine/csv.ts";
+import { calculateClusters, type ClusterResult } from "../engine/clustering.ts";
+import { clusterCsv, coefficientCsv, decoranaCsv, twinspanCsv } from "../engine/csv.ts";
 import type { AppRPC, LoadedFile, OpenResult } from "../rpc.ts";
 import type { Dataset } from "../engine/types.ts";
 
-let loaded: { file: LoadedFile; bytes?: Uint8Array; dca?: DecoranaResult; twins?: TwinspanResult } | undefined;
+let loaded: { file: LoadedFile; bytes?: Uint8Array; dca?: DecoranaResult; twins?: TwinspanResult; clusters?: ClusterResult } | undefined;
 let pendingImport: { kind: "xls"; name: string; bytes: Uint8Array; book: WorkBook }
   | { kind: "dad"; name: string; data: Uint8Array; names: Uint8Array }
   | undefined;
@@ -100,6 +101,11 @@ const rpc = BrowserView.defineRPC<AppRPC>({
         if (loaded) loaded.twins = result;
         return result;
       },
+      clusters(options) {
+        const result = calculateClusters(analysisMatrix(), options);
+        if (loaded) loaded.clusters = result;
+        return result;
+      },
       async exportData({ kind }) {
         const source = loaded;
         if (!source) throw new Error("Abra um arquivo antes de exportar.");
@@ -133,13 +139,23 @@ const rpc = BrowserView.defineRPC<AppRPC>({
             break;
           case "decorana":
             if (!source.dca) throw new Error("Execute DECORANA antes de exportar as coordenadas.");
-            filename = `${stem} - DECORANA.csv`;
+            filename = `${stem} - DECORANA${source.dca.analysis === "ca" ? " AC" : ""}.csv`;
             data = decoranaCsv(source.dca);
             break;
           case "twinspan":
             if (!source.twins) throw new Error("Execute TWINSPAN antes de exportar a tabela.");
             filename = `${stem} - TWINSPAN.csv`;
             data = twinspanCsv(source.twins);
+            break;
+          case "coefficients":
+            if (!source.clusters) throw new Error("Calcule os coeficientes antes de exportar a matriz.");
+            filename = `${stem} - coeficientes.csv`;
+            data = coefficientCsv(source.clusters);
+            break;
+          case "clusters":
+            if (!source.clusters?.merges.length) throw new Error("Execute o agrupamento antes de exportar as fusões.");
+            filename = `${stem} - agrupamento.csv`;
+            data = clusterCsv(source.clusters);
             break;
           default:
             throw new Error("Formato de exportação desconhecido.");
