@@ -1,0 +1,30 @@
+{
+  "name": "fitopac2-remake",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "verify:legacy": "node --experimental-strip-types scripts/verify-legacy.ts",
+    "prepare": "npm run prepare:desktop",
+    "prepare:desktop": "electrobun prepare",
+    "check": "npm run prepare:desktop && tsc --noEmit",
+    "dev": "npm run prepare:desktop && vite build && electrobun dev",
+    "build": "npm run prepare:desktop && vite build && electrobun build --env=stable"
+  },
+  "dependencies": {
+    "lucide-react": "^0.525.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.3",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "5.2.0",
+    "electrobun": "2.0.8",
+    "typescript": "5.9.3",
+    "vite": "7.3.7"
+  }
+}
